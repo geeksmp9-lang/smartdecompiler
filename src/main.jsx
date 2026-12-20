@@ -30,6 +30,35 @@ function App(){
   const [limit,setLimit]=useState(150)
   const [drag,setDrag]=useState(false)
   const [copy,setCopy]=useState('Copy')
+  const archiveFile=useRef(), exporter=useRef()
+  const [progress,setProgress]=useState(null)
+  const [notice,setNotice]=useState('')
+  function cancelExport(){
+    exporter.current?.terminate()
+    exporter.current=null
+    setProgress(null)
+  }
+  function exportZip(){
+    if(exporter.current || !names.length)return
+    const task=new Worker(new URL('./export.js',import.meta.url),{type:'module'})
+    exporter.current=task
+    setNotice('')
+    setProgress(0)
+    task.onerror=()=>{
+      if(exporter.current!==task)return
+      cancelExport()
+      setNotice('ZIP worker stopped. Try exporting again.')
+    }
+    task.onmessage=({data})=>{
+      if(exporter.current!==task)return
+      if(data.done!==undefined)return setProgress(data.done)
+      cancelExport()
+      if(data.error)return setNotice('Export failed · '+data.error)
+      download(data.blob,archive.replace(/\.[^.]+$/,'')+'-sources.zip')
+      setNotice(data.skipped ? data.skipped+' skipped · see export-errors.txt' : names.length+' Java files exported')
+    }
+    task.postMessage({file:archiveFile.current,base,names,smart})
+  }
   const source=result ? smart ? result.smart : result.raw : ''
   const code=useMemo(()=>highlight(source,smart && result ? result.hints : []),[result,smart])
   const matches=useMemo(()=>{
@@ -46,6 +75,9 @@ function App(){
   }
   function open(file){
     if (!file) return
+    cancelExport()
+    setNotice('')
+    archiveFile.current=file
     worker.current?.terminate()
     worker.current=null
     request.current++
@@ -83,14 +115,20 @@ function App(){
     open(name.endsWith('.java') ? {name,original:new TextDecoder().decode(bytes)} : new File([bytes],name))
   }
   function save(){
+    download(new Blob([source],{type:'text/plain'}),filename)
+  }
+  function download(blob,name){
     const a=document.createElement('a')
-    a.href=URL.createObjectURL(new Blob([source],{type:'text/plain'}))
-    a.download=filename
+    a.href=URL.createObjectURL(blob)
+    a.download=name
     a.click()
-    setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000)
   }
   return <main className={drag?'drag':''} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDrag(false)}} onDrop={e=>{e.preventDefault();setDrag(false);open(e.dataTransfer.files[0])}}>
     <header><strong><span>{'{ }'}</span> Smart Decompiler</strong>
+      {names.length>0 && (progress===null ?
+        <button onClick={exportZip} title="Download all Java sources using the current Smart Names setting">Export ZIP</button> :
+        <button onClick={cancelExport}>Cancel · {progress}/{names.length}</button>)}
       <select aria-label="Tidebreaker samples" value="" onChange={e=>example(e.target.value)}>
         <option value="">Examples</option>
         <option value="Tidebreaker-Original.jar">Easy · Original</option>
@@ -127,7 +165,8 @@ function App(){
       </button>
       <button onClick={()=>example('Tidebreaker-Obfuscated.jar')}>Try an obfuscated sample</button>
     </div>}
-    <footer>{runtime||'Local processing'}<a href="./licenses.txt" target="_blank">Licenses</a></footer>
+    <footer><span role="status">{progress!==null ? 'Exporting '+progress+' of '+names.length : notice || runtime||'Local processing'}</span><a href="./licenses.txt" target="_blank">Licenses</a></footer>
   </main>
 }
 createRoot(document.getElementById('root')).render(<App/>)
+

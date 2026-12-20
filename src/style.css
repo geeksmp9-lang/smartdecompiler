@@ -34,3 +34,4 @@ u{text-decoration:underline dotted #47756b;text-underline-offset:4px}
 i{color:#f3c989;font-style:normal}
 footer{font-size:12px;border-top:1px solid var(--line);padding:7px 18px;justify-content:space-between}
 @media(max-width:680px){section{grid-template-columns:1fr;grid-template-rows:30% 70%}header,.bar{padding:8px;gap:5px}button,select{padding:7px;font-size:12px}header strong{font-size:14px}header span{display:none}h3,aside>small{margin:4px}}
+header{flex-wrap:wrap}footer span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
