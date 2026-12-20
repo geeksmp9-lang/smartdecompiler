@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "@run-slicer/vf": "^0.7.0-1.12.0",
+    "fflate": "^0.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.4"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "node prepare.js && vite build --base=./",
+    "preview": "vite preview",
+    "dev": "node prepare.js && vite"
+  }
+}
