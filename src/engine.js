@@ -112,7 +112,7 @@ async function extract(entry) {
   return bytes
 }
 
-export async function openFile(file) {
+export async function openFile(file, resources = null) {
   const entries = new Map()
   const prefix = new Uint8Array(await file.slice(0,4).arrayBuffer())
   if (prefix[0] === 0xca) {
@@ -123,7 +123,12 @@ export async function openFile(file) {
     const reader = new ZipReader(new BlobReader(file), {useWebWorkers:false})
     for await (const entry of reader.getEntriesGenerator()) {
       const path = entry.filename
-      if (entry.directory || !path.endsWith('.class') || path.startsWith('META-INF/versions/')) continue
+      if (entry.directory) continue
+      if (!path.endsWith('.class')) {
+        resources?.push(entry)
+        continue
+      }
+      if (path.startsWith('META-INF/versions/')) continue
       entries.set(path.slice(0,-6), {
         size:entry.uncompressedSize,
         read:() => extract(entry)

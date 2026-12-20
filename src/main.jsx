@@ -31,6 +31,7 @@ function App(){
   const [drag,setDrag]=useState(false)
   const [copy,setCopy]=useState('Copy')
   const archiveFile=useRef(), exporter=useRef()
+  const [includeResources,setIncludeResources]=useState(true)
   const [progress,setProgress]=useState(null)
   const [notice,setNotice]=useState('')
   function cancelExport(){
@@ -43,7 +44,7 @@ function App(){
     const task=new Worker(new URL('./export.js',import.meta.url),{type:'module'})
     exporter.current=task
     setNotice('')
-    setProgress(0)
+    setProgress('Indexing...')
     task.onerror=()=>{
       if(exporter.current!==task)return
       cancelExport()
@@ -51,13 +52,14 @@ function App(){
     }
     task.onmessage=({data})=>{
       if(exporter.current!==task)return
-      if(data.done!==undefined)return setProgress(data.done)
+      if(data.done!==undefined)return setProgress(data.done+'/'+data.total)
       cancelExport()
       if(data.error)return setNotice('Export failed · '+data.error)
-      download(data.blob,archive.replace(/\.[^.]+$/,'')+'-sources.zip')
-      setNotice(data.skipped ? data.skipped+' skipped · see export-errors.txt' : names.length+' Java files exported')
+      download(data.blob,archive.replace(/\.[^.]+$/,'')+(includeResources?'-decompiled.zip':'-sources.zip'))
+      const summary=data.sources+' Java files, '+data.resources+' resources'
+      setNotice(data.skipped ? summary+' - '+data.skipped+' skipped, see '+data.report : summary)
     }
-    task.postMessage({file:archiveFile.current,base,names,smart})
+    task.postMessage({file:archiveFile.current,base,names,smart,includeResources})
   }
   const source=result ? smart ? result.smart : result.raw : ''
   const code=useMemo(()=>highlight(source,smart && result ? result.hints : []),[result,smart])
@@ -126,9 +128,12 @@ function App(){
   }
   return <main className={drag?'drag':''} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDrag(false)}} onDrop={e=>{e.preventDefault();setDrag(false);open(e.dataTransfer.files[0])}}>
     <header><strong><span>{'{ }'}</span> Smart Decompiler</strong>
+      {names.length>0 && !archive.toLowerCase().endsWith('.class') &&
+        <label><input type="checkbox" checked={includeResources} disabled={progress!==null}
+          onChange={e=>setIncludeResources(e.target.checked)}/> Include resources</label>}
       {names.length>0 && (progress===null ?
-        <button onClick={exportZip} title="Download all Java sources using the current Smart Names setting">Export ZIP</button> :
-        <button onClick={cancelExport}>Cancel · {progress}/{names.length}</button>)}
+        <button onClick={exportZip} title="Export the entire archive with the selected settings">Export ZIP</button> :
+        <button onClick={cancelExport}>Cancel · {progress}</button>)}
       <select aria-label="Tidebreaker samples" value="" onChange={e=>example(e.target.value)}>
         <option value="">Examples</option>
         <option value="Tidebreaker-Original.jar">Easy · Original</option>
@@ -165,7 +170,7 @@ function App(){
       </button>
       <button onClick={()=>example('Tidebreaker-Obfuscated.jar')}>Try an obfuscated sample</button>
     </div>}
-    <footer><span role="status">{progress!==null ? 'Exporting '+progress+' of '+names.length : notice || runtime||'Local processing'}</span><a href="./licenses.txt" target="_blank">Licenses</a></footer>
+    <footer><span role="status">{progress!==null ? 'Exporting '+progress : notice || runtime||'Local processing'}</span><a href="./licenses.txt" target="_blank">Licenses</a></footer>
   </main>
 }
 createRoot(document.getElementById('root')).render(<App/>)
