@@ -1,4 +1,4 @@
-import {BlobReader, BlobWriter, TextReader, ZipWriter} from '@zip.js/zip.js'
+import {BlobReader, BlobWriter, Uint8ArrayReader, Uint8ArrayWriter, TextReader, ZipWriter} from '@zip.js/zip.js'
 import {initialize} from './runtime.js'
 import {inspect, openFile} from './engine.js'
 
@@ -32,21 +32,26 @@ async function exportSources({file, base, names, smart, includeResources}) {
 
   for (const entry of assets) {
     const path = entry.filename
-    let compressed
+    const slow = setTimeout(() => postMessage({done,total,path}), 750)
     try {
-      if (!validPath(path) || entry.symlink) throw Error('Unsafe path or link')
-      if (used.has(path)) throw Error('Duplicate path')
-      // Carry the original compressed bytes and CRC together, including for stored entries.
-      compressed = await entry.getData(new BlobWriter(), {passThrough:true, useWebWorkers:false})
+      if (!validPath(path) || entry.symlink || used.has(path)) {
+        errors.push(path + ' - Unsafe or duplicate path')
+        continue
+      }
+      // Avoid a Blob stream round trip per asset. Bound temporary buffers for large media.
+      const buffered = entry.compressedSize <= 32 * 1024 * 1024
+      const output = buffered ? new Uint8ArrayWriter() : new BlobWriter()
+      const compressed = await entry.getData(output, {passThrough:true, useWebWorkers:false})
+      const input = buffered ? new Uint8ArrayReader(compressed) : new BlobReader(compressed)
+      await zip.add(path, input, {entry, passThrough:true})
+      used.add(path)
+      resources++
     } catch (error) {
-      errors.push(path + ' - ' + (error.message || String(error)))
+      throw Error(path + ' - ' + (error.message || String(error)))
+    } finally {
+      clearTimeout(slow)
       progress()
-      continue
     }
-    await zip.add(path, new BlobReader(compressed), {entry, passThrough:true})
-    used.add(path)
-    resources++
-    progress()
   }
   const jobs = names.map(name => ({name, path:reserve(name, '.java')}))
   let cursor = 0

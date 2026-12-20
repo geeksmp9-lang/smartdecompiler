@@ -44,7 +44,7 @@ function App(){
     const task=new Worker(new URL('./export.js',import.meta.url),{type:'module'})
     exporter.current=task
     setNotice('')
-    setProgress('Indexing...')
+    setProgress({label:'Indexing...'})
     task.onerror=()=>{
       if(exporter.current!==task)return
       cancelExport()
@@ -52,9 +52,13 @@ function App(){
     }
     task.onmessage=({data})=>{
       if(exporter.current!==task)return
-      if(data.done!==undefined)return setProgress(data.done+'/'+data.total+(data.threads>1?' · '+data.threads+' threads':''))
+      if(data.done!==undefined){
+        const threads=data.threads>1?' - '+data.threads+' threads':''
+        setProgress({label:data.done+'/'+data.total+threads, path:data.path})
+        return
+      }
       cancelExport()
-      if(data.error)return setNotice('Export failed · '+data.error)
+      if(data.error)return setNotice('Export failed - '+data.error)
       download(data.blob,archive.replace(/\.[^.]+$/,'')+(includeResources?'-decompiled.zip':'-sources.zip'))
       const summary=data.sources+' Java files, '+data.resources+' resources'
       setNotice(data.skipped ? summary+' - '+data.skipped+' skipped, see '+data.report : summary)
@@ -133,7 +137,7 @@ function App(){
           onChange={e=>setIncludeResources(e.target.checked)}/> Include resources</label>}
       {names.length>0 && (progress===null ?
         <button onClick={exportZip} title="Export the entire archive with the selected settings">Export ZIP</button> :
-        <button onClick={cancelExport}>Cancel · {progress}</button>)}
+        <button onClick={cancelExport}>Cancel - {progress.label}</button>)}
       <select aria-label="Tidebreaker samples" value="" onChange={e=>example(e.target.value)}>
         <option value="">Examples</option>
         <option value="Tidebreaker-Original.jar">Easy · Original</option>
@@ -170,7 +174,7 @@ function App(){
       </button>
       <button onClick={()=>example('Tidebreaker-Obfuscated.jar')}>Try an obfuscated sample</button>
     </div>}
-    <footer><span role="status">{progress!==null ? 'Exporting '+progress : notice || runtime||'Local processing'}</span><a href="./licenses.txt" target="_blank">Licenses</a></footer>
+    <footer><span role="status">{progress!==null ? 'Exporting '+progress.label+(progress.path?' - Copying '+progress.path:'') : notice || runtime||'Local processing'}</span><a href="./licenses.txt" target="_blank">Licenses</a></footer>
   </main>
 }
 createRoot(document.getElementById('root')).render(<App/>)
