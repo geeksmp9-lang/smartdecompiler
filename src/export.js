@@ -16,10 +16,10 @@ async function exportSources({file, base, names, smart, includeResources}) {
   const used = new Set()
   const total = names.length + assets.length
   let done = 0, lastUpdate = 0, resources = 0, sources = 0
-  function progress() {
+  function progress(threads = 0) {
     done++
     if (performance.now() - lastUpdate > 150 || done === total) {
-      postMessage({done,total})
+      postMessage({done,total,threads})
       lastUpdate = performance.now()
     }
   }
@@ -48,20 +48,90 @@ async function exportSources({file, base, names, smart, includeResources}) {
     resources++
     progress()
   }
-  for (const name of names) {
-    let source
+  const jobs = names.map(name => ({name, path:reserve(name, '.java')}))
+  let cursor = 0
+  let writes = Promise.resolve()
+  let active = 1
+  async function consume(decompile, available = () => true) {
+    while (available() && cursor < jobs.length) {
+      const {name, path} = jobs[cursor++]
+      let source
+      try {
+        if (!validPath(name)) throw Error('Invalid class path')
+        source = await decompile(name)
+      } catch (error) {
+        errors.push(name + ' - ' + (error.message || String(error)))
+      }
+      if (source) {
+        // Each thread waits for its write, bounding queued output to one class per thread.
+        writes = writes.then(() => zip.add(path, new TextReader(source)))
+        await writes
+        sources++
+      }
+      progress(active)
+    }
+  }
+
+  let localQueue = Promise.resolve()
+  function retryLocal(name) {
+    const task = localQueue.then(() => local(name))
+    localQueue = task.catch(() => {})
+    return task
+  }
+
+  async function local(name) {
+    const result = await inspect(classes, name)
+    return smart ? result.smart : result.raw
+  }
+
+  const helpers = []
+  async function assist() {
+    let worker
+    function ask(message) {
+      return new Promise((resolve, reject) => {
+        worker.onmessage = event => resolve(event.data)
+        worker.onerror = event => {
+          event.preventDefault()
+          reject(Error('Export thread stopped'))
+        }
+        worker.onmessageerror = () => reject(Error('Export thread response failed'))
+        worker.postMessage(message)
+      })
+    }
     try {
-      if (!validPath(name)) throw Error('Invalid class path')
-      const result = await inspect(classes, name)
-      source = smart ? result.smart : result.raw
-    } catch (error) {
-      errors.push(name + ' - ' + (error.message || String(error)))
+      worker = new Worker(new URL('./export-thread.js', import.meta.url), {type:'module'})
+      helpers.push(worker)
+      const response = await ask({file, base})
+      if (!response.ready) throw Error(response.error)
+    } catch {
+      worker?.terminate()
+      return
     }
-    if (source) {
-      await zip.add(reserve(name, '.java'), new TextReader(source))
-      sources++
-    }
-    progress()
+    let alive = true
+    active++
+    await consume(async name => {
+      let response
+      try {
+        response = await ask({name, smart})
+      } catch {
+        worker.terminate()
+        active--
+        alive = false
+        return retryLocal(name)
+      }
+      if (response.error) throw Error(response.error)
+      return response.source
+    }, () => alive)
+  }
+
+  const cores = navigator.hardwareConcurrency || 2
+  const memory = navigator.deviceMemory || 4
+  const count = Math.min(Math.max(1, Math.floor(cores / 2)), memory <= 2 ? 1 : memory <= 4 ? 2 : 4,
+    Math.max(1, Math.floor(names.length / 16)))
+  try {
+    await Promise.all([consume(retryLocal), ...Array.from({length:count - 1}, assist)])
+  } finally {
+    for (const helper of helpers) helper.terminate()
   }
   if (!sources && !resources) throw Error('No files exported. ' + errors[0])
   const report = errors.length ? reserve('export-errors', '.txt') : null

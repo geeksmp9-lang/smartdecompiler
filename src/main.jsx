@@ -52,7 +52,7 @@ function App(){
     }
     task.onmessage=({data})=>{
       if(exporter.current!==task)return
-      if(data.done!==undefined)return setProgress(data.done+'/'+data.total)
+      if(data.done!==undefined)return setProgress(data.done+'/'+data.total+(data.threads>1?' · '+data.threads+' threads':''))
       cancelExport()
       if(data.error)return setNotice('Export failed · '+data.error)
       download(data.blob,archive.replace(/\.[^.]+$/,'')+(includeResources?'-decompiled.zip':'-sources.zip'))
