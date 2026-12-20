@@ -1,6 +1,6 @@
 import {inferRole} from './roles.js'
 import {decompile} from './runtime.js'
-import {unzipSync} from 'fflate'
+import {BlobReader, ZipReader} from '@zip.js/zip.js'
 
 function header(bytes) {
   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
@@ -38,9 +38,21 @@ function suggest(text,at,length){
 }
 
 export async function inspect(classes,name){
-  const group=Object.keys(classes).filter(n=>n===name||n.startsWith(name+'$'))
+  const group=classes.names.filter(n=>n===name||n.startsWith(name+'$'))
+  const loaded = new Map()
+  let remaining = 128 * 1024 * 1024
+  async function read(key) {
+    const entry = classes.entries.get(key)
+    if (!entry) return null
+    if (!loaded.has(key)) {
+      if (entry.size > remaining) throw Error('This class and its dependencies exceed 128 MiB. Choose another class.')
+      remaining -= entry.size
+      loaded.set(key, entry.read())
+    }
+    return loaded.get(key)
+  }
   const protectedNames=new Set()
-  for(const key of group)for(const word of header(classes[key]).protectedNames)
+  for(const key of group)for(const word of header(await read(key)).protectedNames)
     if(typeof word==='string'&&/^(var|arg|param|x)\d/.test(word))protectedNames.add(word)
   const units=[]
   let unit
@@ -51,7 +63,7 @@ export async function inspect(classes,name){
     unit.groups.get(key).push({start,len,decl,word})
   }
   const result=await decompile(group,{
-    source:async key=>classes[key]??null,
+    source:read,
     logger:{writeMessage(){}},
     tokenCollector:{
       start(text){unit={text,groups:new Map()};units.push(unit)},
@@ -82,19 +94,41 @@ export async function inspect(classes,name){
   return {raw,smart,hints}
 }
 
-export function openBytes(bytes){
-  const classes=Object.create(null)
-  if(bytes[0]===0xca){ if(bytes.length>16*1024*1024)throw Error('Class exceeds 16 MiB'); classes[header(bytes).name]=bytes }
-  else{
-    let total=0
-    const entries=unzipSync(bytes,{filter:e=>{
-      if(!e.name.endsWith('.class')||e.name.startsWith('META-INF/versions/'))return false
-      total+=e.originalSize
-      if(total>128*1024*1024||e.originalSize>16*1024*1024)throw Error('Archive exceeds the 128 MB class limit')
-      return true
-    }})
-    for(const [path,data] of Object.entries(entries))classes[path.slice(0,-6)]=data
-  }
-  return classes
+const classLimit = 16 * 1024 * 1024
+
+async function extract(entry) {
+  if (entry.uncompressedSize > classLimit) throw Error('Selected class exceeds 16 MiB')
+  const bytes = new Uint8Array(entry.uncompressedSize)
+  let offset = 0
+  const output = new WritableStream({
+    write(chunk) {
+      if (offset + chunk.length > bytes.length) throw Error('Invalid class size')
+      bytes.set(chunk, offset)
+      offset += chunk.length
+    }
+  })
+  await entry.getData(output, {checkSignature:true, useWebWorkers:false})
+  if (offset !== bytes.length) throw Error('Incomplete class file')
+  return bytes
 }
 
+export async function openFile(file) {
+  const entries = new Map()
+  const prefix = new Uint8Array(await file.slice(0,4).arrayBuffer())
+  if (prefix[0] === 0xca) {
+    if (file.size > classLimit) throw Error('Selected class exceeds 16 MiB')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    entries.set(header(bytes).name, {size:file.size, read:async () => bytes})
+  } else {
+    const reader = new ZipReader(new BlobReader(file), {useWebWorkers:false})
+    for await (const entry of reader.getEntriesGenerator()) {
+      const path = entry.filename
+      if (entry.directory || !path.endsWith('.class') || path.startsWith('META-INF/versions/')) continue
+      entries.set(path.slice(0,-6), {
+        size:entry.uncompressedSize,
+        read:() => extract(entry)
+      })
+    }
+  }
+  return {entries, names:Array.from(entries.keys())}
+}

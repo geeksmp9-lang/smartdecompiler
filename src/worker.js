@@ -1,5 +1,5 @@
 import {initialize, runtime} from './runtime.js'
-import {openBytes, inspect} from './engine.js'
+import {openFile, inspect} from './engine.js'
 
 let classes, ready
 const cache = new Map()
@@ -10,9 +10,9 @@ self.onmessage = ({data}) => {
   latest = data.id
   queue = queue.then(async () => {
     if (data.file) {
-      classes = openBytes(new Uint8Array(await data.file.arrayBuffer()))
-      const list = Object.keys(classes).filter(name =>
-        !name.includes('$') || !classes[name.split('$')[0]]).sort()
+      classes = await openFile(data.file)
+      const list = classes.names.filter(name =>
+        !name.includes('$') || !classes.entries.has(name.split('$')[0])).sort()
       if (!list.length) throw Error('No Java classes found')
       postMessage({list})
       return

@@ -57,7 +57,6 @@ function App(){
     setNames([])
     setRuntime('')
     setCopy('Copy')
-    if (file.size>128*1024*1024) return setMessage('Choose a file up to 128 MiB.')
     if (file.name==='Tidebreaker.java' && file.original) {
       const raw=file.original
       setCurrent('Tidebreaker')
@@ -65,7 +64,7 @@ function App(){
       setRuntime('Original source')
       return
     }
-    setMessage('Reading class files…')
+    setMessage('Indexing classes…')
     const task=new Worker(new URL('./worker.js',import.meta.url),{type:'module'})
     worker.current=task
     task.onerror=()=>{if(worker.current===task)setMessage('Worker stopped. Reopen the file to retry.')}
